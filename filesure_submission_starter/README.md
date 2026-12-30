@@ -8,7 +8,7 @@ Open `index.html` in a modern browser. The page uses CDN-hosted Tailwind CSS, Ch
 ## Deploy free
 ### GitHub Pages
 1. Create a **public** GitHub repository.
-2. Upload `index.html`, `app.js`, `styles.css`, and the `data/` folder.
+2. Upload `index.html`, `styles.css`, the `js/` folder, and the `data/` folder.
 3. In the repository, open **Settings → Pages**.
 4. Select **Deploy from a branch**, choose `main` and `/ (root)`, then save.
 5. Wait for GitHub Pages to publish and test the public URL in a private/incognito window.

@@ -1,776 +1,40 @@
-// =========================================================================
-    // 1. SAMPLE DATA (verbatim from uploaded filings.json)
-    // =========================================================================
-    const SAMPLE_DATA = {
-      "note": "This company and every figure are made up.",
-      "company": "Tarangini Packaging Private Limited",
-      "filings": [
-        { "id": "S1001", "form": "Incorporation", "filed": "2016-07-11", "financial_year": null, "directors": ["Meera Joshi", "Arvind Rao"], "capital_inr": 100000 },
-        { "id": "S1014", "form": "Accounts", "filed": "2017-10-28", "financial_year": "2016-17", "unit": "rupees", "revenue": 1840000, "profit": -310000 },
-        { "id": "S1015", "form": "Annual return", "filed": "2017-11-26", "financial_year": "2016-17", "shareholders": 2 },
-        { "id": "S1042", "form": "Accounts", "filed": "2018-10-30", "financial_year": "2017-18", "unit": "lakhs", "revenue": 96.4, "profit": 4.1 },
-        { "id": "S1043", "form": "Annual return", "filed": "2018-11-29", "financial_year": "2017-18", "shareholders": 2 },
-        { "id": "S1077", "form": "Share allotment", "filed": "2019-02-15", "financial_year": null, "shares": 15000, "raised_inr": 4500000 },
-        { "id": "S1081", "form": "Accounts", "filed": "29/10/2019", "financial_year": "2018-19", "unit": "lakhs", "revenue": 214.7, "profit": 18.2 },
-        { "id": "S1081", "form": "Accounts", "filed": "2019-10-29", "financial_year": "2018-19", "unit": "lakhs", "revenue": 214.7, "profit": 18.2 },
-        { "id": "S1102", "form": "Loan registered", "filed": "2020-01-20", "financial_year": null, "lender": "Sample Bank", "amount_inr": 12000000 },
-        { "id": "S1129", "form": "Accounts", "filed": "2021-01-12", "financial_year": "2019-20", "unit": "lakhs", "revenue": 198.3, "profit": -22.6 },
-        { "id": "S1130", "form": "Director left", "filed": "2020-12-02", "financial_year": null, "name": "Arvind Rao" },
-        { "id": "S1131", "form": "Director joined", "filed": "2020-12-02", "financial_year": null, "name": "Farah Khan" },
-        { "id": "S1166", "form": "Accounts", "filed": "2022-10-27", "financial_year": "2021-22", "unit": "lakhs", "revenue": 402.9, "profit": 31.5 },
-        { "id": "S1171", "form": "Accounts", "filed": "2022-12-15", "financial_year": "2021-22", "unit": "lakhs", "revenue": 412.9, "profit": 29.8, "note": "Revised" },
-        { "id": "S1190", "form": "Loan repaid", "filed": "2019-06-30", "financial_year": null, "lender": "Sample Bank", "amount_inr": 12000000 },
-        { "id": "S1204", "form": "Accounts", "filed": "2023-10-29", "financial_year": "2022-23", "unit": "crores", "revenue": 6.38, "profit": 0.54 },
-        { "id": "S1205", "form": "Annual return", "filed": "2023-11-28", "financial_year": "2022-23", "shareholders": 5 },
-        { "id": "S1239", "form": "Accounts", "filed": "2024-10-30", "financial_year": "2023-24", "unit": "lakhs", "revenue": 8.91, "profit": 0.77 },
-        { "id": "S1266", "form": "Accounts", "filed": "2025-10-30", "financial_year": "2024-25", "unit": "lakhs", "revenue": 1124.6, "profit": 102.3 }
-      ]
-    };
-
-    // =========================================================================
     // 2. APPLICATION STATE
     // =========================================================================
     const state = {
       rawData: clone(SAMPLE_DATA),
       inputError: null,
       displayUnit: 'crores',          // 'crores' | 'lakhs'
-      assumeUnitFix: true,            // Toggle FY 2023-24 mislabeled unit adjustment
+      assumeUnitFix: true,            // Toggle mislabeled unit adjustment
       timelineFilter: 'all',          // 'all' | 'financials' | 'governance' | 'alerts'
       ledgerSearch: '',
       ledgerFormFilter: 'ALL',
       ledgerShowAll: false,
+      timelineShowAll: false,
       ledgerPageSize: 15,
-      ledgerPage: 1
+      ledgerPage: 1,
+      lastInput: null
     };
 
     let revProfitChart = null;
     let marginChart = null;
 
     // =========================================================================
-    // 3. HELPERS & FORMATTING
-    // =========================================================================
-    function clone(obj) {
-      return JSON.parse(JSON.stringify(obj));
-    }
-
-    function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function formatMoney(inr, unit = state.displayUnit, decimals = 2) {
-      if (inr === null || inr === undefined || Number.isNaN(inr)) return '—';
-      const sign = inr < 0 ? '–' : '';
-      const abs = Math.abs(inr);
-      if (unit === 'crores') {
-        return `${sign}₹${(abs / 1e7).toFixed(decimals)} Cr`;
-      }
-      if (unit === 'lakhs') {
-        return `${sign}₹${(abs / 1e5).toLocaleString('en-IN', { minimumFractionDigits: abs >= 1e7 ? 1 : 2, maximumFractionDigits: abs >= 1e7 ? 1 : 2 })} L`;
-      }
-      return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
-    }
-
-    function formatInrCompact(inr) {
-      if (inr === null || inr === undefined || Number.isNaN(inr)) return '—';
-      const sign = inr < 0 ? '–' : '';
-      const abs = Math.abs(inr);
-      if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`;
-      if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`;
-      return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
-    }
-
-    function formatPrettyDate(iso) {
-      if (!iso) return 'Unknown date';
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-      if (!m) return iso;
-      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-    }
-
-    function normalizeDate(raw) {
-      if (typeof raw !== 'string' || !raw.trim()) {
-        return { iso: null, formatIssue: 'missing', raw };
-      }
-      const s = raw.trim();
-      // ISO YYYY-MM-DD
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-        const [y, mo, d] = s.split('-').map(Number);
-        const dt = new Date(y, mo - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) {
-          return { iso: s, formatIssue: null, raw: s };
-        }
-        return { iso: null, formatIssue: 'invalid', raw: s };
-      }
-      // DD/MM/YYYY or DD-MM-YYYY
-      const dmy = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/.exec(s);
-      if (dmy) {
-        const d = Number(dmy[1]);
-        const mo = Number(dmy[2]);
-        const y = Number(dmy[3]);
-        const dt = new Date(y, mo - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) {
-          const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          return { iso, formatIssue: 'non-iso', raw: s };
-        }
-      }
-      return { iso: null, formatIssue: 'invalid', raw: s };
-    }
-
-    function unitMultiplier(unit) {
-      const u = String(unit || '').trim().toLowerCase();
-      if (u === 'rupee' || u === 'rupees' || u === 'inr') return 1;
-      if (u === 'lakh' || u === 'lakhs' || u === 'lac' || u === 'lacs') return 1e5;
-      if (u === 'crore' || u === 'crores' || u === 'cr') return 1e7;
-      return null;
-    }
-
-    function fyStartYear(fy) {
-      const m = /^(\d{4})-(\d{2,4})$/.exec(String(fy || '').trim());
-      return m ? Number(m[1]) : null;
-    }
-
-    function formatFy(startYear) {
-      return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
-    }
-
-    function idNumeric(id) {
-      const m = /(\d+)/.exec(String(id || ''));
-      return m ? Number(m[1]) : 0;
-    }
-
-    function showToast(msg) {
-      const el = document.getElementById('toast');
-      el.textContent = msg;
-      el.classList.remove('hidden');
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => el.classList.add('hidden'), 2800);
-    }
-
-    function downloadJson(filename, payload) {
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`Downloaded ${filename}`);
-    }
-
-    // =========================================================================
-    // 4. INPUT PARSING & VALIDATION (Empty / Malformed / Schema Errors)
-    // =========================================================================
-    function parseAndValidateInput(rawText) {
-      if (!rawText || !rawText.trim()) {
-        return {
-          ok: false,
-          code: 'EMPTY_TEXT',
-          title: 'Input is empty',
-          message: 'Please paste a filings JSON object or upload a .json file. You can also click "Sample" to restore Tarangini Packaging.'
-        };
-      }
-      let parsed;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch (err) {
-        return {
-          ok: false,
-          code: 'INVALID_JSON',
-          title: 'Could not read JSON syntax',
-          message: `The JSON appears malformed (${err.message}). Check for missing commas, quotes, or trailing brackets.`
-        };
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return {
-          ok: false,
-          code: 'INVALID_ROOT',
-          title: 'Unexpected JSON structure',
-          message: 'Expected a top-level JSON object like { "company": "...", "filings": [ ... ] }.'
-        };
-      }
-      if (!Array.isArray(parsed.filings)) {
-        return {
-          ok: false,
-          code: 'MISSING_FILINGS',
-          title: 'Missing "filings" list',
-          message: 'The JSON object must include a "filings" array (even if empty: "filings": []).'
-        };
-      }
-      const badRow = parsed.filings.findIndex(r => !r || typeof r !== 'object' || Array.isArray(r));
-      if (badRow !== -1) {
-        return {
-          ok: false,
-          code: 'BAD_ROW',
-          title: 'Invalid filing entry',
-          message: `Filing at index ${badRow} is not a valid JSON object.`
-        };
-      }
-      return { ok: true, data: parsed };
-    }
-
-    // =========================================================================
-    // 5. CORE DATA QUALITY & NORMALIZATION ENGINE (Dynamic — zero hardcoding!)
-    // =========================================================================
-    function analyzeFilings(data, assumeUnitFix) {
-      const company = (data.company && String(data.company).trim()) || 'Unnamed Company';
-      const note = data.note || '';
-      const rawFilings = Array.isArray(data.filings) ? data.filings : [];
-      const issues = [];
-
-      // Step A: Normalize dates & detect non-ISO/invalid dates
-      const normalizedRows = rawFilings.map((r, idx) => {
-        const dInfo = normalizeDate(r.filed);
-        const rec = {
-          ...clone(r),
-          _idx: idx,
-          _rawFiled: r.filed,
-          _filedIso: dInfo.iso,
-          _dateIssue: dInfo.formatIssue,
-          _flags: [],
-          _supersededBy: null,
-          _unitAssumed: false
-        };
-        if (dInfo.formatIssue === 'non-iso') {
-          rec._flags.push('date_format');
-        } else if (dInfo.formatIssue === 'invalid' || dInfo.formatIssue === 'missing') {
-          rec._flags.push('date_invalid');
-          issues.push({
-            id: `date-invalid-${r.id || idx}`,
-            severity: 'high',
-            category: 'Date Error',
-            title: `Unreadable filing date on ${r.id || `row ${idx + 1}`}`,
-            whatFound: `Raw date "${String(r.filed)}" could not be parsed as a valid calendar date.`,
-            howHandled: 'Kept the raw value visible in the ledger and excluded it from chronological calculations.',
-            refs: [r.id || `row-${idx + 1}`]
-          });
-        }
-        return rec;
-      });
-
-      const nonIsoRows = normalizedRows.filter(r => r._dateIssue === 'non-iso');
-      if (nonIsoRows.length > 0) {
-        issues.push({
-          id: 'mixed-date-formats',
-          severity: 'low',
-          category: 'Format Inconsistency',
-          title: `Mixed date format standardized (${nonIsoRows.length} ${nonIsoRows.length === 1 ? 'record' : 'records'})`,
-          whatFound: nonIsoRows.map(r => `${r.id}: "${r._rawFiled}" (DD/MM/YYYY) instead of ISO YYYY-MM-DD`).join(', ') + '.',
-          howHandled: 'Converted all DD/MM/YYYY dates into standard ISO YYYY-MM-DD so sorting and cross-year comparisons stay accurate.',
-          refs: nonIsoRows.map(r => r.id).filter(Boolean)
-        });
-      }
-
-      // Step B: Deduplicate identical filing IDs (preferring ISO-formatted record)
-      const byId = new Map();
-      const deduped = [];
-      let duplicateCount = 0;
-
-      // Sort slightly so ISO records win when deduping
-      const orderedForDedup = [...normalizedRows].sort((a, b) => {
-        if (a._dateIssue === null && b._dateIssue !== null) return -1;
-        if (a._dateIssue !== null && b._dateIssue === null) return 1;
-        return a._idx - b._idx;
-      });
-
-      orderedForDedup.forEach(rec => {
-        if (!rec.id) {
-          deduped.push(rec);
-          return;
-        }
-        if (byId.has(rec.id)) {
-          duplicateCount++;
-          const existing = byId.get(rec.id);
-          const sameContent =
-            existing.form === rec.form &&
-            existing.financial_year === rec.financial_year &&
-            existing._filedIso === rec._filedIso &&
-            existing.revenue === rec.revenue &&
-            existing.profit === rec.profit;
-          existing._flags.push('deduped');
-          issues.push({
-            id: `dup-${rec.id}`,
-            severity: sameContent ? 'medium' : 'high',
-            category: 'Duplicate Filing',
-            title: `Duplicate filing ID ${rec.id} removed`,
-            whatFound: sameContent
-              ? `Appears twice with identical figures (${rec.form}, FY ${rec.financial_year || 'N/A'}), one formatted as "${rec._rawFiled}" and one as "${existing._rawFiled}".`
-              : `Filing ID ${rec.id} appears more than once with differing values.`,
-            howHandled: sameContent
-              ? `Kept a single canonical record (${existing._filedIso}) to prevent double-counting in filing counts and charts.`
-              : `Retained the first valid ISO-dated record for display and flagged both for manual verification.`,
-            refs: [rec.id]
-          });
-        } else {
-          byId.set(rec.id, rec);
-          deduped.push(rec);
-        }
-      });
-
-      // Step C: Detect Accounts unit mix & normalize to INR
-      const accountsRaw = deduped.filter(r => String(r.form || '').toLowerCase() === 'accounts');
-      const unitsUsed = [...new Set(accountsRaw.map(r => String(r.unit || '').toLowerCase()).filter(Boolean))];
-      if (unitsUsed.length > 1) {
-        const breakdown = unitsUsed.map(u => {
-          const fys = accountsRaw.filter(r => String(r.unit || '').toLowerCase() === u).map(r => r.financial_year).filter(Boolean);
-          return `${u} (${fys.join(', ')})`;
-        }).join('; ');
-        issues.push({
-          id: 'mixed-units',
-          severity: 'medium',
-          category: 'Unit Normalization',
-          title: `Mixed currency units across Accounts (${unitsUsed.join(', ')})`,
-          whatFound: `Raw financials switch units across years: ${breakdown}. Plotting them directly would distort trends by 100,000× to 10,000,000×.`,
-          howHandled: 'Normalized every Accounts filing into exact INR before charting, with a one-click toggle between ₹ Crores and ₹ Lakhs.',
-          refs: accountsRaw.map(r => r.id).filter(Boolean)
-        });
-      }
-
-      accountsRaw.forEach(r => {
-        const mult = unitMultiplier(r.unit);
-        if (mult && typeof r.revenue === 'number' && typeof r.profit === 'number') {
-          r._revenueInrRaw = r.revenue * mult;
-          r._profitInrRaw = r.profit * mult;
-          r._revenueInr = r._revenueInrRaw;
-          r._profitInr = r._profitInrRaw;
-          r._unitValid = true;
-        } else {
-          r._unitValid = false;
-          r._flags.push('bad_unit');
-          issues.push({
-            id: `bad-unit-${r.id}`,
-            severity: 'high',
-            category: 'Unit Error',
-            title: `Unknown unit or non-numeric figure on ${r.id}`,
-            whatFound: `Accounts filing ${r.id} (FY ${r.financial_year || 'N/A'}) has unit="${r.unit}", revenue=${r.revenue}, profit=${r.profit}.`,
-            howHandled: 'Excluded from financial charts rather than guessing a conversion factor.',
-            refs: [r.id]
-          });
-        }
-      });
-
-      // Step D: Group Accounts by Financial Year & resolve Revised filings
-      const accountsByFy = new Map();
-      accountsRaw.forEach(r => {
-        const fy = r.financial_year || 'Unknown';
-        if (!accountsByFy.has(fy)) accountsByFy.set(fy, []);
-        accountsByFy.get(fy).push(r);
-      });
-
-      const activeAccounts = [];
-      accountsByFy.forEach((group, fy) => {
-        group.sort((a, b) => {
-          const da = a._filedIso || '';
-          const db = b._filedIso || '';
-          if (da !== db) return da.localeCompare(db);
-          return idNumeric(a.id) - idNumeric(b.id);
-        });
-        const chosen = group[group.length - 1];
-        if (group.length > 1) {
-          const orig = group[0];
-          orig._supersededBy = chosen.id;
-          orig._flags.push('superseded');
-          chosen._flags.push('revised');
-          chosen._previousFiling = {
-            id: orig.id,
-            filed: orig._filedIso,
-            revenueInr: orig._revenueInrRaw,
-            profitInr: orig._profitInrRaw
-          };
-          const revDelta = (chosen._revenueInrRaw ?? 0) - (orig._revenueInrRaw ?? 0);
-          const profDelta = (chosen._profitInrRaw ?? 0) - (orig._profitInrRaw ?? 0);
-          issues.push({
-            id: `revised-${fy}`,
-            severity: 'info',
-            category: 'Revised Filing',
-            title: `FY ${fy} Accounts revised (${orig.id} → ${chosen.id})`,
-            whatFound: `Two filings exist for FY ${fy}. Original ${orig.id} (${formatPrettyDate(orig._filedIso)}) reported ${formatInrCompact(orig._revenueInrRaw)} revenue and ${formatInrCompact(orig._profitInrRaw)} profit. Revised ${chosen.id} (${formatPrettyDate(chosen._filedIso)}) updated them to ${formatInrCompact(chosen._revenueInrRaw)} (${revDelta >= 0 ? '+' : ''}${formatInrCompact(revDelta)}) and ${formatInrCompact(chosen._profitInrRaw)} (${profDelta >= 0 ? '+' : ''}${formatInrCompact(profDelta)}).`,
-            howHandled: `Used the latest revised filing (${chosen.id}) for charts and KPIs while preserving ${orig.id} in the timeline and ledger marked "Superseded".`,
-            refs: [orig.id, chosen.id]
-          });
-        }
-        activeAccounts.push(chosen);
-      });
-
-      activeAccounts.sort((a, b) => (fyStartYear(a.financial_year) ?? 0) - (fyStartYear(b.financial_year) ?? 0));
-
-      // Step E: Detect likely mislabeled unit (100× drop in 'lakhs' flanked by ~100× larger revenue)
-      let mislabeledFixedCount = 0;
-      for (let i = 0; i < activeAccounts.length; i++) {
-        const cur = activeAccounts[i];
-        if (!cur._unitValid) continue;
-        const unitStr = String(cur.unit || '').toLowerCase();
-        if (unitStr !== 'lakhs' && unitStr !== 'lakh') continue;
-
-        const prev = i > 0 && activeAccounts[i - 1]._unitValid ? activeAccounts[i - 1] : null;
-        const next = i < activeAccounts.length - 1 && activeAccounts[i + 1]._unitValid ? activeAccounts[i + 1] : null;
-
-        const prevRatio = prev && cur._revenueInrRaw > 0 ? prev._revenueInrRaw / cur._revenueInrRaw : 0;
-        const nextRatio = next && cur._revenueInrRaw > 0 ? next._revenueInrRaw / cur._revenueInrRaw : 0;
-
-        // If flanked by values roughly 25×–400× larger, and multiplying by 100 (lakhs → crores) lands cleanly between neighbors
-        if (prev && next && prevRatio > 25 && nextRatio > 25) {
-          const asCrores = cur._revenueInrRaw * 100;
-          if (asCrores >= prev._revenueInrRaw * 0.6 && asCrores <= next._revenueInrRaw * 1.6) {
-            cur._suspectedUnit = 'crores';
-            cur._flags.push('suspected_unit_label');
-            const rawMargin = cur._revenueInrRaw ? (cur._profitInrRaw / cur._revenueInrRaw) * 100 : 0;
-            if (assumeUnitFix) {
-              cur._revenueInr = cur._revenueInrRaw * 100;
-              cur._profitInr = cur._profitInrRaw * 100;
-              cur._unitAssumed = true;
-              mislabeledFixedCount++;
-            }
-            issues.push({
-              id: `unit-label-${cur.id}`,
-              severity: 'high',
-              category: 'Likely Unit Error',
-              title: `FY ${cur.financial_year} (${cur.id}) labeled "lakhs" — likely "crores"`,
-              whatFound: `Raw filing reports ${cur.revenue} lakhs revenue and ${cur.profit} lakhs profit — an implausible ${(100 - (cur._revenueInrRaw / prev._revenueInrRaw) * 100).toFixed(1)}% drop from FY ${prev.financial_year} (${formatInrCompact(prev._revenueInrRaw)}) followed by a ${Math.round(((next._revenueInrRaw / cur._revenueInrRaw) - 1) * 100).toLocaleString('en-IN')}% jump in FY ${next.financial_year} (${formatInrCompact(next._revenueInrRaw)}). Read as crores (₹${cur.revenue} Cr / ₹${cur.profit} Cr), it fits the growth trend smoothly with the exact same ${rawMargin.toFixed(1)}% net margin.`,
-              howHandled: assumeUnitFix
-                ? 'Currently shown as ₹ Crores (adjusted & marked with a warning badge). Use the "FY 2023-24 unit" toggle in Financials to switch back to raw lakhs anytime.'
-                : 'Currently showing raw filed lakhs. Toggle "Assume Crores" in Financials to inspect the trend-consistent view.',
-              refs: [cur.id]
-            });
-          }
-        }
-      }
-
-      // Step F: Contextual late Accounts filing check (exact calendar cutoff: after Oct 31 following FY end)
-      activeAccounts.forEach(r => {
-        const sy = fyStartYear(r.financial_year);
-        if (!sy || !r._filedIso) return;
-        const fyEnd = new Date(sy + 1, 2, 31); // March 31
-        const oct31Cutoff = new Date(sy + 1, 9, 31); // October 31 (month is 0-indexed)
-        const filedDate = new Date(r._filedIso + 'T00:00:00');
-        const monthsDiff = (filedDate - fyEnd) / (1000 * 60 * 60 * 24 * 30.44);
-        if (filedDate > oct31Cutoff && !r._previousFiling) {
-          const daysPastCutoff = Math.round((filedDate - oct31Cutoff) / (1000 * 60 * 60 * 24));
-          r._flags.push('late_filing');
-          issues.push({
-            id: `late-${r.id}`,
-            severity: 'low',
-            category: 'Filing Delay',
-            title: `FY ${r.financial_year} Accounts filed later than usual (${r.id})`,
-            whatFound: `Filed on ${formatPrettyDate(r._filedIso)} — ${daysPastCutoff} days after the 31 Oct ${sy + 1} benchmark (~${Math.round(monthsDiff)} months after FY end, vs. late October in other years).`,
-            howHandled: 'Kept as reported; flagged as a context note (e.g., possible statutory deadline extension such as COVID-19).',
-            refs: [r.id]
-          });
-        }
-      });
-
-      // Step G: Missing Financial Years (gap between earliest and latest Accounts FY)
-      const fyYears = activeAccounts.map(r => fyStartYear(r.financial_year)).filter(Boolean);
-      const missingFys = [];
-      if (fyYears.length >= 2) {
-        const minY = Math.min(...fyYears);
-        const maxY = Math.max(...fyYears);
-        for (let y = minY; y <= maxY; y++) {
-          if (!fyYears.includes(y)) {
-            missingFys.push(formatFy(y));
-          }
-        }
-      }
-      if (missingFys.length > 0) {
-        issues.push({
-          id: 'missing-fy-accounts',
-          severity: 'high',
-          category: 'Missing Filing',
-          title: `Missing Accounts for FY ${missingFys.join(', ')}`,
-          whatFound: `No Accounts filing appears in the record for ${missingFys.map(f => `FY ${f}`).join(', ')}, leaving a gap in the company's financial history.`,
-          howHandled: 'Never invented or interpolated figures. Charts show an explicit broken gap and the timeline marks the missing year as "No filing on record".',
-          refs: []
-        });
-      }
-
-      // Step H: Annual Return gaps & shareholder jumps
-      const annualReturns = deduped
-        .filter(r => String(r.form || '').toLowerCase() === 'annual return')
-        .sort((a, b) => (fyStartYear(a.financial_year) ?? 0) - (fyStartYear(b.financial_year) ?? 0));
-
-      const arFys = new Set(annualReturns.map(r => r.financial_year));
-      const allKnownFys = [];
-      if (fyYears.length >= 2) {
-        for (let y = Math.min(...fyYears); y <= Math.max(...fyYears); y++) allKnownFys.push(formatFy(y));
-      }
-      const missingArFys = allKnownFys.filter(fy => !arFys.has(fy));
-      if (missingArFys.length > 0 && annualReturns.length > 0) {
-        const firstSh = annualReturns[0]?.shareholders;
-        const lastSh = annualReturns[annualReturns.length - 1]?.shareholders;
-        const shNote = (typeof firstSh === 'number' && typeof lastSh === 'number' && firstSh !== lastSh)
-          ? ` Shareholder count jumps from ${firstSh} (${annualReturns[0].financial_year}) to ${lastSh} (${annualReturns[annualReturns.length - 1].financial_year}) with no interim return showing exact timing.`
-          : '';
-        issues.push({
-          id: 'missing-annual-returns',
-          severity: 'medium',
-          category: 'Missing Filing',
-          title: `Annual Return missing for ${missingArFys.length} financial ${missingArFys.length === 1 ? 'year' : 'years'}`,
-          whatFound: `Missing for: ${missingArFys.join(', ')}.${shNote}`,
-          howHandled: 'Listed exact years present and avoided assuming ownership structure during unfiled years.',
-          refs: annualReturns.map(r => r.id).filter(Boolean)
-        });
-      }
-
-      // Step I: Cross-filing check for Loans (Repaid before Registered!)
-      const loanReg = deduped.filter(r => String(r.form || '').toLowerCase() === 'loan registered');
-      const loanRep = deduped.filter(r => String(r.form || '').toLowerCase() === 'loan repaid');
-      const loanSummary = [];
-
-      loanReg.forEach(reg => {
-        const matchRep = loanRep.find(rep =>
-          String(rep.lender || '').toLowerCase() === String(reg.lender || '').toLowerCase() &&
-          rep.amount_inr === reg.amount_inr
-        );
-        if (matchRep) {
-          const isImpossible = reg._filedIso && matchRep._filedIso && matchRep._filedIso < reg._filedIso;
-          if (isImpossible) {
-            matchRep._flags.push('chronology_error');
-            reg._flags.push('chronology_error');
-            issues.push({
-              id: `loan-chrono-${matchRep.id}`,
-              severity: 'high',
-              category: 'Chronology Error',
-              title: `Loan repaid before it was registered (${matchRep.id})`,
-              whatFound: `${formatInrCompact(reg.amount_inr)} loan from ${reg.lender} is marked registered on ${formatPrettyDate(reg._filedIso)} (${reg.id}), yet repaid on ${formatPrettyDate(matchRep._filedIso)} (${matchRep.id}) — earlier than registration! Notice filing ID ${matchRep.id} sits sequentially between late 2022 and late 2023 filings, suggesting a likely date-entry typo.`,
-              howHandled: 'Kept the raw filed date unchanged (never guessed a replacement date) and flagged both entries clearly in the timeline and ledger.',
-              refs: [reg.id, matchRep.id]
-            });
-          }
-          loanSummary.push({
-            lender: reg.lender || 'Unknown Lender',
-            amountInr: reg.amount_inr,
-            registeredDate: reg._filedIso,
-            repaidDate: matchRep._filedIso,
-            regId: reg.id,
-            repId: matchRep.id,
-            impossibleOrder: !!isImpossible
-          });
-        } else {
-          loanSummary.push({
-            lender: reg.lender || 'Unknown Lender',
-            amountInr: reg.amount_inr,
-            registeredDate: reg._filedIso,
-            repaidDate: null,
-            regId: reg.id,
-            repId: null,
-            impossibleOrder: false
-          });
-        }
-      });
-
-      // Step J: Build full financial series (including missing FY gaps)
-      const financialSeries = [];
-      if (fyYears.length >= 1) {
-        const minY = Math.min(...fyYears);
-        const maxY = Math.max(...fyYears);
-        const accMap = new Map(activeAccounts.map(a => [a.financial_year, a]));
-        let prevRev = null;
-        for (let y = minY; y <= maxY; y++) {
-          const fy = formatFy(y);
-          const acc = accMap.get(fy);
-          if (!acc || !acc._unitValid) {
-            financialSeries.push({ fy, missing: true, revenueInr: null, profitInr: null, marginPct: null, yoyRevPct: null });
-            prevRev = null; // don't calculate fake YoY across a missing year
-          } else {
-            const marginPct = acc._revenueInr ? (acc._profitInr / acc._revenueInr) * 100 : null;
-            const yoyRevPct = (prevRev !== null && prevRev > 0) ? ((acc._revenueInr - prevRev) / prevRev) * 100 : null;
-            financialSeries.push({
-              fy,
-              missing: false,
-              id: acc.id,
-              filedIso: acc._filedIso,
-              rawUnit: acc.unit,
-              rawRevenue: acc.revenue,
-              rawProfit: acc.profit,
-              revenueInr: acc._revenueInr,
-              profitInr: acc._profitInr,
-              revenueInrRaw: acc._revenueInrRaw,
-              profitInrRaw: acc._profitInrRaw,
-              marginPct,
-              yoyRevPct,
-              revised: !!acc._previousFiling,
-              previousFiling: acc._previousFiling || null,
-              suspectedUnit: acc._suspectedUnit || null,
-              unitAssumed: !!acc._unitAssumed,
-              lateFiling: acc._flags.includes('late_filing')
-            });
-            prevRev = acc._revenueInr;
-          }
-        }
-      }
-
-      // Step K: Directors & Capital Reconstruction
-      const incorp = deduped.find(r => String(r.form || '').toLowerCase() === 'incorporation') || null;
-      const currentDirectors = new Set(Array.isArray(incorp?.directors) ? incorp.directors : []);
-      const formerDirectors = [];
-      const directorEvents = deduped
-        .filter(r => ['director joined', 'director left'].includes(String(r.form || '').toLowerCase()))
-        .sort((a, b) => (a._filedIso || '').localeCompare(b._filedIso || ''));
-
-      directorEvents.forEach(ev => {
-        const name = ev.name || 'Unknown';
-        if (String(ev.form).toLowerCase() === 'director left') {
-          currentDirectors.delete(name);
-          if (!formerDirectors.find(d => d.name === name)) {
-            formerDirectors.push({ name, leftDate: ev._filedIso });
-          }
-        } else {
-          currentDirectors.add(name);
-        }
-      });
-
-      const allotments = deduped.filter(r => String(r.form || '').toLowerCase() === 'share allotment');
-      const totalEquityRaised = allotments.reduce((sum, a) => sum + (Number(a.raised_inr) || 0), 0);
-      const latestAr = annualReturns.length > 0 ? annualReturns[annualReturns.length - 1] : null;
-
-      // Latest & earliest valid financials
-      const validSeries = financialSeries.filter(s => !s.missing);
-      const firstFin = validSeries[0] || null;
-      const latestFin = validSeries[validSeries.length - 1] || null;
-      const revMultiple = (firstFin && latestFin && firstFin.revenueInr > 0)
-        ? (latestFin.revenueInr / firstFin.revenueInr)
-        : null;
-
-      // Build unified timeline sorted chronologically (missing FY placed cleanly at mid-year)
-      const timelineItems = [];
-      deduped.forEach(r => {
-        let sortDate = r._filedIso || '9999-99-99';
-        // Put chronology-error loan repayment at its ID-ordered spot visually? Keep actual sort by filed date AND mark clearly
-        const formLower = String(r.form || '').toLowerCase();
-        const cat = (formLower === 'accounts' || formLower === 'share allotment' || formLower.includes('loan'))
-          ? 'financials'
-          : 'governance';
-        timelineItems.push({
-          kind: 'filing',
-          category: cat,
-          hasAlert: r._flags.length > 0 || !!r._supersededBy,
-          sortDate,
-          record: r
-        });
-      });
-
-      missingFys.forEach(fy => {
-        const sy = fyStartYear(fy);
-        timelineItems.push({
-          kind: 'gap',
-          category: 'financials',
-          hasAlert: true,
-          sortDate: `${sy + 1}-10-30`,
-          fy
-        });
-      });
-
-      timelineItems.sort((a, b) => a.sortDate.localeCompare(b.sortDate));
-
-      // Sort severity: high → medium → low → info
-      const sevOrder = { high: 0, medium: 1, low: 2, info: 3 };
-      issues.sort((a, b) => (sevOrder[a.severity] ?? 9) - (sevOrder[b.severity] ?? 9));
-
-      return {
-        company,
-        note,
-        rawCount: rawFilings.length,
-        uniqueCount: deduped.length,
-        duplicateCount,
-        deduped,
-        incorp,
-        currentDirectors: [...currentDirectors],
-        formerDirectors,
-        allotments,
-        totalEquityRaised,
-        loanSummary,
-        latestAr,
-        financialSeries,
-        validSeries,
-        firstFin,
-        latestFin,
-        revMultiple,
-        missingFys,
-        issues,
-        timelineItems,
-        hasSuspectedUnit: activeAccounts.some(a => !!a._suspectedUnit),
-        highIssueCount: issues.filter(i => i.severity === 'high').length,
-        mediumIssueCount: issues.filter(i => i.severity === 'medium').length
-      };
-    }
-
-    // =========================================================================
-    // 6. NARRATIVE GENERATOR (Plain-English "One-Minute Story")
-    // =========================================================================
-    function buildStoryBullets(model) {
-      const bullets = [];
-      if (model.incorp) {
-        const dirs = (model.incorp.directors || []).join(' and ') || 'its founding directors';
-        bullets.push({
-          tag: 'Start',
-          color: 'blue',
-          text: `Incorporated on ${formatPrettyDate(model.incorp._filedIso)} with ${formatInrCompact(model.incorp.capital_inr)} paid-up capital and ${dirs} as directors.`
-        });
-      }
-      if (model.firstFin && model.latestFin && model.firstFin.fy !== model.latestFin.fy) {
-        const multTxt = model.revMultiple ? ` (${model.revMultiple.toFixed(1)}× growth)` : '';
-        bullets.push({
-          tag: 'Scale',
-          color: 'emerald',
-          text: `Revenue grew from ${formatInrCompact(model.firstFin.revenueInr)} in FY ${model.firstFin.fy} to ${formatInrCompact(model.latestFin.revenueInr)} in FY ${model.latestFin.fy}${multTxt}, turning early losses into ${formatInrCompact(model.latestFin.profitInr)} net profit (${model.latestFin.marginPct.toFixed(1)}% margin).`
-        });
-      }
-      if (model.allotments.length > 0 || model.loanSummary.length > 0) {
-        const parts = [];
-        if (model.totalEquityRaised > 0) {
-          parts.push(`raised ${formatInrCompact(model.totalEquityRaised)} in equity`);
-        }
-        if (model.loanSummary.length > 0) {
-          const totalDebt = model.loanSummary.reduce((s, l) => s + (l.amountInr || 0), 0);
-          parts.push(`registered ${formatInrCompact(totalDebt)} in bank debt`);
-        }
-        bullets.push({
-          tag: 'Capital',
-          color: 'indigo',
-          text: `Funded expansion externally — ${parts.join(' and ')}.`
-        });
-      }
-      if (model.formerDirectors.length > 0 || model.latestAr) {
-        const parts = [];
-        if (model.formerDirectors.length > 0) {
-          const summarizeNames = (names, max = 3) => {
-            if (names.length <= max) return names.join(', ');
-            return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
-          };
-          const exitedTxt = summarizeNames(model.formerDirectors.map(d => d.name));
-          const activeTxt = model.currentDirectors.length > 0 ? summarizeNames(model.currentDirectors) : 'none listed';
-          parts.push(`board refreshed (${exitedTxt} exited; current board: ${activeTxt})`);
-        }
-        if (model.latestAr && typeof model.latestAr.shareholders === 'number') {
-          parts.push(`${model.latestAr.shareholders} shareholders recorded in FY ${model.latestAr.financial_year}`);
-        }
-        bullets.push({
-          tag: 'People',
-          color: 'slate',
-          text: `Leadership & ownership evolved: ${parts.join(', and ')}.`
-        });
-      }
-      if (model.issues.length > 0) {
-        const highN = model.highIssueCount;
-        bullets.push({
-          tag: 'Caveats',
-          color: 'amber',
-          text: `Before relying on the raw records, note ${model.issues.length} data-quality ${model.issues.length === 1 ? 'finding' : 'findings'} (${highN} high-priority), including ${model.missingFys.length ? `missing FY ${model.missingFys.join(', ')} accounts` : 'filing anomalies'} and unit/date discrepancies flagged below.`
-        });
-      }
-      return bullets;
-    }
-
-    // =========================================================================
     // 7. RENDER FUNCTIONS
     // =========================================================================
     function renderApp() {
+      try {
+        renderAppUnsafe();
+      } catch (err) {
+        console.error(err);
+        document.getElementById('appRoot').innerHTML = renderErrorState({
+          title: 'Could not display this file',
+          message: 'The JSON is valid, but some fields have unexpected types.'
+        });
+        bindStaticStateButtons();
+      }
+    }
+
+    function renderAppUnsafe() {
       const root = document.getElementById('appRoot');
 
       // Destroy previous charts before re-rendering DOM
@@ -896,9 +160,9 @@
 
             <div class="card p-4 sm:p-5">
               <div class="text-xs font-medium text-slate-500">Equity & Capital</div>
-              <div class="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums mt-1">${escapeHtml(formatInrCompact((model.incorp?.capital_inr || 0) + model.totalEquityRaised))}</div>
+              <div class="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums mt-1">${escapeHtml(formatInrCompact((Number.isFinite(model.incorp?.capital_inr) ? model.incorp.capital_inr : 0) + model.totalEquityRaised))}</div>
               <div class="text-xs text-slate-500 mt-1">
-                ${model.latestAr ? `${model.latestAr.shareholders} shareholders (FY ${escapeHtml(model.latestAr.financial_year)})` : `${model.allotments.length} share allotments`}
+                ${model.latestAr ? `${escapeHtml(model.latestAr.shareholders ?? 'Unknown')} shareholders (FY ${escapeHtml(model.latestAr.financial_year)})` : `${model.allotments.length} share allotments`}
               </div>
             </div>
 
@@ -950,7 +214,7 @@
                   </div>
                   <div class="text-xs text-slate-600 mt-1 flex flex-wrap gap-x-3 gap-y-1">
                     <span>Registered: ${escapeHtml(formatPrettyDate(l.registeredDate))} (${escapeHtml(l.regId)})</span>
-                    ${l.repaidDate ? `<span>Repaid: <strong class="${l.impossibleOrder ? 'text-rose-700' : 'text-emerald-700'}">${escapeHtml(formatPrettyDate(l.repaidDate))}</strong> (${escapeHtml(l.repId)})</span>` : '<span class="text-amber-700 font-medium">Open / no repayment filed</span>'}
+                    ${l.repaidDate ? `<span>${l.impossibleOrder ? 'Repayment date unverified:' : 'Repaid:'} <strong class="${l.impossibleOrder ? 'text-rose-700' : 'text-emerald-700'}">${escapeHtml(formatPrettyDate(l.repaidDate))}</strong> (${escapeHtml(l.repId)})</span>` : '<span class="text-amber-700 font-medium">Open / no repayment filed</span>'}
                   </div>
                   ${l.impossibleOrder ? `<div class="mt-1.5 text-[11px] font-semibold text-rose-700">⚠ Repaid date precedes registration date — see Data Health below.</div>` : ''}
                 </div>
@@ -969,7 +233,7 @@
           <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <h2 class="text-xl font-bold text-slate-900 tracking-tight">Revenue & Profit Trajectory</h2>
-              <p class="text-xs sm:text-sm text-slate-500 mt-0.5">All figures normalized from mixed raw units (rupees, lakhs, crores). FY 2020-21 gap left blank.</p>
+              <p class="text-xs sm:text-sm text-slate-500 mt-0.5">All figures normalized from mixed raw units (rupees, lakhs, crores). ${model.missingFys.length ? `Missing years (FY ${escapeHtml(model.missingFys.join(', '))}) left blank.` : ''}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="bg-slate-200/80 p-0.5 rounded-lg inline-flex" role="group" aria-label="Display currency unit">
@@ -977,8 +241,8 @@
                 <button type="button" class="seg-btn ${state.displayUnit === 'lakhs' ? 'active' : ''}" data-unit="lakhs">₹ Lakhs</button>
               </div>
               ${model.hasSuspectedUnit ? `
-                <div class="bg-amber-100/90 border border-amber-200 p-0.5 rounded-lg inline-flex" role="group" aria-label="FY 2023-24 unit mode">
-                  <button type="button" class="seg-btn ${state.assumeUnitFix ? 'active !text-amber-900' : '!text-amber-800'}" data-unitfix="true">FY23-24 as Cr*</button>
+                <div class="bg-amber-100/90 border border-amber-200 p-0.5 rounded-lg inline-flex" role="group" aria-label="Suspect unit mode">
+                  <button type="button" class="seg-btn ${state.assumeUnitFix ? 'active !text-amber-900' : '!text-amber-800'}" data-unitfix="true">Assume Cr*</button>
                   <button type="button" class="seg-btn ${!state.assumeUnitFix ? 'active !text-rose-900' : '!text-amber-800'}" data-unitfix="false">Raw Filed</button>
                 </div>
               ` : ''}
@@ -1010,10 +274,7 @@
           ${model.hasSuspectedUnit ? `
             <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <strong>*FY 2023-24 unit anomaly (${state.assumeUnitFix ? 'adjusted view active' : 'raw view active'}):</strong>
-                ${state.assumeUnitFix
-                  ? 'Raw file labels FY 2023-24 revenue as 8.91 "lakhs" — shown here as ₹8.91 Cr to reflect the smooth growth curve (margin stays 8.6%). Toggle "Raw Filed" to inspect the literal value.'
-                  : 'Showing literal raw value ₹8.91 L (₹0.09 Cr), creating an implausible 98.6% drop and 12,522% rebound. Switch back to "FY23-24 as Cr*" to compare.'}
+                ${model.financialSeries.filter(x => x.suspectedUnit).map(x => `<div><strong>*FY ${escapeHtml(x.fy)} unit anomaly:</strong> filed as ${escapeHtml(x.rawRevenue)} "${escapeHtml(x.rawUnit)}"; ${x.unitAssumed ? 'shown as crores (an assumption — toggle "Raw Filed" to inspect the literal value).' : 'shown as filed (toggle "Assume Cr*" to compare).'}</div>`).join('')}
               </div>
             </div>
           ` : ''}
@@ -1169,7 +430,7 @@
               <div class="text-center py-8 text-sm text-slate-500">No events match this filter.</div>
             ` : `
               <div class="relative pl-6 sm:pl-7 border-l-2 border-slate-200 space-y-5">
-                ${filteredTimeline.slice(0, state.ledgerShowAll ? filteredTimeline.length : 40).map(item => {
+                ${filteredTimeline.slice(0, state.timelineShowAll ? filteredTimeline.length : 40).map(item => {
                   if (item.kind === 'gap') {
                     return `
                       <div class="relative">
@@ -1219,7 +480,7 @@
                   `;
                 }).join('')}
               </div>
-              ${filteredTimeline.length > 40 && !state.ledgerShowAll ? `
+              ${filteredTimeline.length > 40 && !state.timelineShowAll ? `
                 <div class="mt-4 text-center">
                   <button type="button" id="expandTimelineBtn" class="btn-secondary !text-xs">Showing 40 of ${filteredTimeline.length} events — click to expand all</button>
                 </div>
@@ -1232,7 +493,7 @@
         <section id="filings" class="space-y-4 scroll-mt-24">
           <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
-              <h2 class="text-xl font-bold text-slate-900 tracking-tight">All Unique Filings (${filteredLedger.length})</h2>
+              <h2 id="ledgerHeading" class="text-xl font-bold text-slate-900 tracking-tight">All Unique Filings (${filteredLedger.length})</h2>
               <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Searchable, filterable ledger with raw values preserved for auditability.</p>
             </div>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -1262,7 +523,7 @@
                     <th class="py-2.5 px-4">Summary</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-100">
+                <tbody id="ledgerTbody" class="divide-y divide-slate-100">
                   ${visibleLedger.length === 0 ? `
                     <tr><td colspan="5" class="py-6 text-center text-slate-500">No filings match your search.</td></tr>
                   ` : visibleLedger.map(r => `
@@ -1277,6 +538,7 @@
                 </tbody>
               </table>
             </div>
+            <div id="ledgerFooterWrap">
             ${filteredLedger.length > state.ledgerPageSize ? `
               <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
                 <span>Showing <strong>${visibleLedger.length}</strong> of <strong>${filteredLedger.length}</strong> filings</span>
@@ -1285,6 +547,7 @@
                 </button>
               </div>
             ` : ''}
+            </div>
           </div>
         </section>
       `;
@@ -1297,7 +560,7 @@
     function describeFiling(r) {
       const f = String(r.form || '').toLowerCase();
       if (f === 'incorporation') {
-        const dirs = Array.isArray(r.directors) ? r.directors.join(', ') : '—';
+        const dirs = [].concat(r.directors || []).join(', ') || '—';
         return `Incorporated with ${formatInrCompact(r.capital_inr)} paid-up capital; directors: ${dirs}.`;
       }
       if (f === 'accounts') {
@@ -1308,10 +571,11 @@
         return base;
       }
       if (f === 'annual return') {
-        return `Confirmed ${r.shareholders} shareholder${r.shareholders === 1 ? '' : 's'} for FY ${r.financial_year || 'N/A'}.`;
+        return `Confirmed ${r.shareholders ?? 'an unstated number of'} shareholder${r.shareholders === 1 ? '' : 's'} for FY ${r.financial_year || 'N/A'}.`;
       }
       if (f === 'share allotment') {
-        return `Allotted ${Number(r.shares || 0).toLocaleString('en-IN')} shares, raising ${formatInrCompact(r.raised_inr)}.`;
+        const sharesTxt = Number.isFinite(r.shares) ? Number(r.shares).toLocaleString('en-IN') : 'an unstated number of';
+        return `Allotted ${sharesTxt} shares, raising ${formatInrCompact(r.raised_inr)}.`;
       }
       if (f === 'loan registered') {
         return `Registered ${formatInrCompact(r.amount_inr)} loan from ${r.lender || 'lender'}.`;
@@ -1380,6 +644,7 @@
       const oBtn = document.getElementById('openJsonStateBtn');
       if (rBtn) rBtn.addEventListener('click', () => {
         state.rawData = clone(SAMPLE_DATA);
+        state.lastInput = null;
         state.inputError = null;
         renderApp();
         showToast('Restored Tarangini Packaging sample data');
@@ -1400,7 +665,7 @@
       const labels = model.financialSeries.map(s => s.fy);
       const revData = model.financialSeries.map(s => s.missing ? null : Number((s.revenueInr / div).toFixed(2)));
       const profData = model.financialSeries.map(s => s.missing ? null : Number((s.profitInr / div).toFixed(2)));
-      const marginData = model.financialSeries.map(s => s.missing ? null : Number(s.marginPct.toFixed(1)));
+      const marginData = model.financialSeries.map(s => s.missing || s.marginPct === null ? null : Number(s.marginPct.toFixed(1)));
 
       const revColors = model.financialSeries.map(s => {
         if (s.missing) return 'rgba(203,213,225,0.4)';
@@ -1438,7 +703,22 @@
           maintainAspectRatio: false,
           interaction: { mode: 'index', intersect: false },
           plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true, font: { family: 'Inter', size: 11 } } },
+            legend: {
+              position: 'bottom',
+              labels: {
+                boxWidth: 12,
+                usePointStyle: true,
+                font: { family: 'Inter', size: 11 },
+                generateLabels: (chart) => chart.data.datasets.map((ds, i) => ({
+                  text: ds.label,
+                  fillStyle: i === 0 ? '#1e3a8a' : '#059669',
+                  strokeStyle: i === 0 ? '#1e3a8a' : '#059669',
+                  lineWidth: 0,
+                  hidden: !chart.isDatasetVisible(i),
+                  datasetIndex: i
+                }))
+              }
+            },
             tooltip: {
               backgroundColor: '#0f172a',
               titleFont: { family: 'Inter', weight: '600' },
@@ -1486,10 +766,10 @@
             borderWidth: 2.5,
             fill: true,
             tension: 0.25,
-            spanGaps: false, // IMPORTANT: never interpolate across missing FY 2020-21!
+            spanGaps: false, // IMPORTANT: never interpolate across missing FYs!
             pointRadius: 4.5,
             pointHoverRadius: 6,
-            pointBackgroundColor: model.financialSeries.map(s => s.missing ? 'transparent' : s.marginPct < 0 ? '#e11d48' : '#1d4ed8'),
+            pointBackgroundColor: model.financialSeries.map(s => s.missing || s.marginPct === null ? 'transparent' : s.marginPct < 0 ? '#e11d48' : '#1d4ed8'),
             pointBorderColor: '#fff',
             pointBorderWidth: 1.5
           }]
@@ -1546,18 +826,57 @@
         });
       });
 
+      function updateLedgerOnly() {
+        const model = window.__currentModel;
+        if (!model) return renderApp();
+        const q = state.ledgerSearch.trim().toLowerCase();
+        const filteredLedger = model.deduped.filter(r => {
+          if (state.ledgerFormFilter !== 'ALL' && r.form !== state.ledgerFormFilter) return false;
+          if (!q) return true;
+          return JSON.stringify(r).toLowerCase().includes(q);
+        });
+        const visibleLedger = state.ledgerShowAll
+          ? filteredLedger
+          : filteredLedger.slice(0, state.ledgerPageSize);
+        const heading = document.getElementById('ledgerHeading');
+        const tbody = document.getElementById('ledgerTbody');
+        const footerWrap = document.getElementById('ledgerFooterWrap');
+        if (heading) heading.textContent = `All Unique Filings (${filteredLedger.length})`;
+        if (tbody) {
+          tbody.innerHTML = visibleLedger.length === 0
+            ? `<tr><td colspan="5" class="py-6 text-center text-slate-500">No filings match your search.</td></tr>`
+            : visibleLedger.map(r => `
+                <tr class="hover:bg-slate-50/80 ${r._supersededBy ? 'opacity-65' : ''}">
+                  <td class="py-2.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">${escapeHtml(r.id || '—')}</td>
+                  <td class="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(r.form || '—')}</td>
+                  <td class="py-2.5 px-4 tabular-nums whitespace-nowrap text-slate-700">${escapeHtml(r._filedIso || r._rawFiled || '—')}</td>
+                  <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${escapeHtml(r.financial_year || '—')}</td>
+                  <td class="py-2.5 px-4 text-slate-600 min-w-[220px]">${escapeHtml(describeFiling(r))}</td>
+                </tr>
+              `).join('');
+        }
+        if (footerWrap) {
+          footerWrap.innerHTML = filteredLedger.length > state.ledgerPageSize
+            ? `<div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
+                <span>Showing <strong>${visibleLedger.length}</strong> of <strong>${filteredLedger.length}</strong> filings</span>
+                <button type="button" id="toggleLedgerAllBtn" class="font-semibold text-blue-700 hover:underline">
+                  ${state.ledgerShowAll ? 'Collapse list' : `Show all ${filteredLedger.length} rows`}
+                </button>
+              </div>`
+            : '';
+          const newToggle = document.getElementById('toggleLedgerAllBtn');
+          if (newToggle) newToggle.addEventListener('click', () => {
+            state.ledgerShowAll = !state.ledgerShowAll;
+            updateLedgerOnly();
+          });
+        }
+      }
+
       const searchEl = document.getElementById('ledgerSearchInput');
       if (searchEl) {
         searchEl.addEventListener('input', (e) => {
-          const val = e.target.value;
-          const pos = e.target.selectionStart;
-          state.ledgerSearch = val;
-          renderApp();
-          const newEl = document.getElementById('ledgerSearchInput');
-          if (newEl) {
-            newEl.focus();
-            newEl.setSelectionRange(pos, pos);
-          }
+          state.ledgerSearch = e.target.value;
+          updateLedgerOnly();
         });
       }
 
@@ -1565,7 +884,7 @@
       if (formSel) {
         formSel.addEventListener('change', (e) => {
           state.ledgerFormFilter = e.target.value;
-          renderApp();
+          updateLedgerOnly();
         });
       }
 
@@ -1573,14 +892,14 @@
       if (toggleAll) {
         toggleAll.addEventListener('click', () => {
           state.ledgerShowAll = !state.ledgerShowAll;
-          renderApp();
+          updateLedgerOnly();
         });
       }
 
       const expandTl = document.getElementById('expandTimelineBtn');
       if (expandTl) {
         expandTl.addEventListener('click', () => {
-          state.ledgerShowAll = true;
+          state.timelineShowAll = true;
           renderApp();
         });
       }
@@ -1601,8 +920,25 @@
 
     document.getElementById('dlRawBtn').addEventListener('click', () => {
       dlMenu.classList.add('hidden');
-      const slug = (state.rawData.company || 'company').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      downloadJson(`${slug}-filings-raw.json`, state.rawData);
+      if (state.inputError) {
+        showToast('Fix the invalid JSON before downloading');
+        return;
+      }
+      const slug = String(state.rawData.company || 'company').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      if (state.lastInput === null) {
+        downloadJson(`${slug}-filings-raw.json`, state.rawData);
+        return;
+      }
+      const blob = new Blob([state.lastInput], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}-filings-raw.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Downloaded ${slug}-filings-raw.json`);
     });
 
     document.getElementById('dlCleanBtn').addEventListener('click', () => {
@@ -1658,7 +994,7 @@
 
     function openModal() {
       modalErrorBox.classList.add('hidden');
-      jsonTextarea.value = JSON.stringify(state.rawData, null, 2);
+      jsonTextarea.value = state.lastInput ?? JSON.stringify(state.rawData, null, 2);
       modal.classList.remove('hidden');
     }
     function closeModal() {
@@ -1671,6 +1007,9 @@
     modal.addEventListener('click', (e) => {
       if (e.target === modal) closeModal();
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
+    });
 
     document.getElementById('jsonFileInput').addEventListener('change', (e) => {
       const file = e.target.files?.[0];
@@ -1682,6 +1021,7 @@
         showToast(`Loaded ${file.name}`);
       };
       reader.readAsText(file);
+      e.target.value = ''; // allow re-selecting the same file
     });
 
     document.getElementById('presetSampleBtn').addEventListener('click', () => {
@@ -1727,16 +1067,19 @@
     document.getElementById('applyJsonBtn').addEventListener('click', () => {
       const res = parseAndValidateInput(jsonTextarea.value);
       if (!res.ok) {
+        state.lastInput = jsonTextarea.value;
         state.inputError = res;
         closeModal();
         renderApp();
         return;
       }
       state.rawData = res.data;
+      state.lastInput = jsonTextarea.value;
       state.inputError = null;
       state.ledgerSearch = '';
       state.ledgerFormFilter = 'ALL';
       state.ledgerShowAll = false;
+      state.timelineShowAll = false;
       closeModal();
       renderApp();
       showToast(`Analyzed ${res.data.filings.length} filings`);
